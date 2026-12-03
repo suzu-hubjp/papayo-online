@@ -101,6 +101,56 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     assert(final.log.some(e => e.text.includes('を出した')), 'ログにカードを出した記録がある');
     assert(final.log.some(e => e.text.includes('ラウンド 1 終了')), 'ログにラウンド終了時の得点がある');
     assert(final.log.every(e => !/"id":"[SHCDP]\d+"/.test(e.text)), 'ログに手札ID形式の非公開情報が混ざっていない');
+    // --- 中断投票テスト: 全員同意でロビーへ / 拒否で続行+クールダウン / 切断者は除外 ---
+    const trio = [client('中断ホスト'), client('中断B'), client('中断C')];
+    for (const p of trio) await p.connect();
+    trio[0].send({ type: 'create', name: '中断ホスト', fast: true });
+    await trio[0].waitFor(s => s.phase === 'lobby');
+    const tcode = trio[0].joined.code;
+    for (let i = 1; i < 3; i++) { trio[i].send({ type: 'join', name: trio[i].name, code: tcode }); await trio[i].waitFor(s => s.phase === 'lobby' && s.players.length === i + 1); }
+    const trioStart = async () => {
+      trio[0].send({ type: 'settings', rounds: '1', cpuLevel: 3 }); await sleep(120);
+      trio[0].send({ type: 'start' });
+      for (const p of trio) await p.waitFor(s => s.phase === 'passing');
+      for (const p of trio) p.send({ type: 'pass', cardIds: p.state.yourHand.slice(0, p.state.passCount).map(c => c.id) });
+      for (const p of trio) await p.waitFor(s => s.phase === 'playing');
+    };
+    await trioStart();
+    assert(trio[0].state.trickNumber >= 1 && trio[0].state.tricksTotal === 20, '進行表示用に trickNumber/tricksTotal が配信される');
+    assert(trio[0].state.players.every(p => p.colorIdx !== undefined), 'プレイヤーに座席カラー (colorIdx) が配信される');
+    // 全員同意 → ロビーに戻りスコア破棄
+    trio[1].send({ type: 'proposeAbort' });
+    await trio[0].waitFor(s => !!s.abortVote);
+    const vote1 = trio[0].state.abortVote;
+    assert(vote1.agreedIds.includes(trio[1].state.youId), '提案者は自動で同意扱い');
+    assert(vote1.pendingIds.includes(trio[0].state.youId) && vote1.pendingIds.includes(trio[2].state.youId), '残りの人間が投票待ちとして見える');
+    trio[0].send({ type: 'voteAbort', agree: true });
+    trio[2].send({ type: 'voteAbort', agree: true });
+    for (const p of trio) await p.waitFor(s => s.phase === 'lobby');
+    assert(trio[0].state.players.every(p => p.totalScore === 0), '中断でスコアが破棄される');
+    assert(!!trio[0].state.notice && trio[0].state.notice.includes('中断'), '中断したことが通知される');
+    // 拒否 → 続行 + クールダウン中は再提案できない
+    await trioStart();
+    trio[1].send({ type: 'proposeAbort' });
+    await trio[0].waitFor(s => !!s.abortVote);
+    trio[2].send({ type: 'voteAbort', agree: false });
+    await trio[0].waitFor(s => !s.abortVote && s.phase === 'playing');
+    assert(trio[0].state.phase === 'playing', '1人の拒否で試合は続行する');
+    trio[1].lastError = null;
+    trio[1].send({ type: 'proposeAbort' });
+    await sleep(350);
+    assert(!!trio[1].lastError && trio[1].lastError.includes('再提案'), `否決後のクールダウン中は再提案できない (error=${trio[1].lastError})`);
+    // 切断者は投票から除外され、残り全員の同意で中断できる
+    await sleep(700); // fast時のクールダウン (500ms) 明けを待つ
+    trio[0].send({ type: 'proposeAbort' });
+    await trio[1].waitFor(s => !!s.abortVote);
+    trio[2].ws.close(); await sleep(400);
+    await trio[1].waitFor(s => !!s.abortVote && !s.abortVote.pendingIds.includes(trio[2].state.youId));
+    assert(true, '切断したプレイヤーが投票待ちから外れる');
+    trio[1].send({ type: 'voteAbort', agree: true });
+    await trio[0].waitFor(s => s.phase === 'lobby');
+    assert(trio[0].state.phase === 'lobby', '切断者を除く全員同意で中断できる');
+
     // --- CPU席テスト: 別ルームでホスト+CPU3でも回る ---
     const solo = client('ソロ'); await solo.connect();
     solo.send({ type: 'create', name: 'ソロ', fast: true }); await solo.waitFor(s => s.phase === 'lobby');

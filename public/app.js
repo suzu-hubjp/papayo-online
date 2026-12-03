@@ -2,6 +2,10 @@
 const $ = id => document.getElementById(id);
 const SUIT = { S: '♠ スペード', H: '♥ ハート', C: '♣ クラブ', D: '♦ ダイヤ', P: 'パヨー' };
 const SUIT_MARK = { S: '♠', H: '♥', C: '♣', D: '♦', P: 'P' };
+// BGA風: プレイヤーごとの固定カラー (座席順で割り当て、全員の画面で同じ色)
+const PLAYER_COLORS = ['#d32f2f', '#1565c0', '#2e7d32', '#ef6c00', '#6a1b9a', '#00838f', '#ad1457', '#4e342e'];
+const playerColor = p => PLAYER_COLORS[(p && p.colorIdx != null ? p.colorIdx : 0) % PLAYER_COLORS.length];
+let lastNoticeText = '';
 let ws, state = null, selected = new Set();
 let session = JSON.parse(localStorage.getItem('papayo-online-room') || 'null');
 let prevHandIds = new Set();   // 手札アニメーション用: 前回表示した手札
@@ -42,6 +46,7 @@ function cardEl(card, opts = {}) {
   const d = document.createElement('div');
   const isPapayoo = state && state.papayooSuit === card.suit && card.value === 7;
   d.className = `card ${card.suit}` + (opts.selected ? ' selected' : '') + (opts.disabled ? ' disabled' : '')
+    + (opts.playable ? ' playable' : '')
     + (opts.onclick ? ' clickable' : '') + (isPapayoo ? ' papayoo' : '')
     + (opts.playIn ? ' play-in' : '') + (opts.enter ? ' card-enter' : '');
   if (opts.delay) d.style.animationDelay = `${opts.delay}ms`;
@@ -83,6 +88,38 @@ function renderLog() {
   if (nearBottom || renderedLogSeq <= 3) box.scrollTop = box.scrollHeight;
 }
 
+// 試合の中断投票UI (全員同意): 提案ボタン / 投票パネル / 投票状況
+function renderAbort() {
+  const box = $('abortArea'); box.innerHTML = '';
+  if (!state || (state.phase !== 'passing' && state.phase !== 'playing')) return;
+  const nameOf = id => state.players.find(p => p.id === id)?.name || '';
+  const v = state.abortVote;
+  if (v) {
+    const panel = document.createElement('div'); panel.className = 'abortPanel';
+    const title = document.createElement('div'); title.className = 'abortTitle';
+    title.textContent = `🗳 ${v.proposerName} さんが試合の中断を提案しています (接続中の人間全員の同意で中断・スコアは破棄されます)`;
+    const stat = document.createElement('div'); stat.className = 'abortStatus';
+    stat.textContent = `同意済み: ${v.agreedIds.map(nameOf).join('、') || 'なし'} / まだ: ${v.pendingIds.map(nameOf).join('、') || 'なし'} (CPU席は自動で同意扱い)`;
+    panel.append(title, stat);
+    if (v.pendingIds.includes(state.youId)) {
+      const row = document.createElement('div');
+      const ok = document.createElement('button'); ok.className = 'primary'; ok.textContent = '中断に同意する';
+      ok.onclick = () => send({ type: 'voteAbort', agree: true });
+      const ng = document.createElement('button'); ng.textContent = '拒否する (試合続行)';
+      ng.onclick = () => send({ type: 'voteAbort', agree: false });
+      row.append(ok, ng); panel.appendChild(row);
+    } else if (v.voterIds.includes(state.youId)) {
+      const w = document.createElement('div'); w.textContent = 'あなたは同意済みです。他の人の投票を待っています…'; panel.appendChild(w);
+    }
+    box.appendChild(panel);
+    return;
+  }
+  const b = document.createElement('button'); b.id = 'abortBtn'; b.textContent = '試合の中断を提案する';
+  if (state.abortCooldownSec > 0) { b.disabled = true; b.textContent = `試合の中断を提案する (否決直後のためあと ${state.abortCooldownSec} 秒は提案できません)`; }
+  b.onclick = () => send({ type: 'proposeAbort' });
+  box.appendChild(b);
+}
+
 function render() {
   const inRoom = !!state;
   $('home').classList.toggle('hidden', inRoom);
@@ -92,11 +129,17 @@ function render() {
   $('roomInfo').textContent = `ルーム: ${state.code}`;
   if (state.phase === 'lobby') {
     prevHandIds = new Set(); prevTrickKey = ''; renderedLogSeq = 0;
+    const ln = $('lobbyNotice');
+    if (state.notice) { ln.textContent = state.notice; ln.classList.remove('hidden'); if (state.notice !== lastNoticeText) toast(state.notice); }
+    else ln.classList.add('hidden');
+    lastNoticeText = state.notice || '';
     $('lobbyCode').textContent = state.code;
     $('playerList').innerHTML = '';
     for (const p of state.players) {
       const li = document.createElement('li');
-      li.textContent = `${p.isHost ? '👑 ' : ''}${p.name}${p.isCpu ? ' (CPU)' : p.connected ? '' : ' (切断中)'}`;
+      const chip = document.createElement('span'); chip.className = 'colorChip'; chip.style.background = playerColor(p);
+      li.appendChild(chip);
+      li.appendChild(document.createTextNode(`${p.isHost ? '👑 ' : ''}${p.name}${p.isCpu ? ' (CPU)' : p.connected ? '' : ' (切断中)'}`));
       if (state.isHost && p.isCpu) { const b = document.createElement('button'); b.textContent = '削除'; b.onclick = () => send({ type: 'removeCpu', playerId: p.id }); li.appendChild(b); }
       $('playerList').appendChild(li);
     }
@@ -109,7 +152,7 @@ function render() {
   let status = `ラウンド ${state.round}/${state.totalRounds} — `;
   if (state.phase === 'passing') status += me && !hasPassed() ? `左隣へ ${state.passCount} 枚渡してね` : '他の人のパス待ち…';
   else if (state.phase === 'playing') {
-    status += `パパヨーは ${SUIT[state.papayooSuit]}の7 (40点) / `;
+    status += `パパヨーは ${SUIT[state.papayooSuit]}の7 (40点) / トリック ${Math.min(state.trickNumber || 1, state.tricksTotal || 0)}/${state.tricksTotal || 0} / `;
     if (state.trickResolving) {
       const w = state.players.find(p => p.id === state.trickWinnerId);
       status += w ? `${w.name} がこのトリックを取ったよ!` : 'トリック集計中…';
@@ -118,12 +161,19 @@ function render() {
   else if (state.phase === 'roundEnd') status += 'ラウンド終了！';
   else if (state.phase === 'gameEnd') status += 'ゲーム終了！';
   $('statusBar').textContent = status;
+  // リードスート表示 (BGA風)
+  const li = $('leadInfo');
+  if (state.phase === 'playing' && state.leadSuit) li.textContent = `リード: ${SUIT[state.leadSuit]}`;
+  else if (state.phase === 'playing') li.textContent = turn ? `リードは ${turn.name}` : '';
+  else li.textContent = '';
+  renderAbort();
 
   // スコア (右サイドに固定表示)
   const sb = $('scoreBar'); sb.innerHTML = '';
   for (const p of state.players) {
     const row = document.createElement('div');
     row.className = 'scoreRow' + (p.id === state.youId ? ' me' : '') + (turn && p.id === turn.id ? ' turn' : '');
+    row.style.borderLeft = `5px solid ${playerColor(p)}`;
     const nm = document.createElement('span'); nm.className = 'pname';
     nm.textContent = `${p.isHost ? '👑' : ''}${p.name}${p.isCpu ? ' (CPU)' : p.connected ? '' : ' (切断中)'} ・ 手札${p.handCount}枚`;
     const sc = document.createElement('span'); sc.className = 'pscore';
@@ -132,27 +182,55 @@ function render() {
   }
   renderLog();
 
-  // 場札: 出した人の名前 + 勝者ハイライト + 出現アニメーション
+  // 場札: 人数に応じた正多角形の「頂点」位置に各プレイヤー専用スロットを配置する。
+  // ※頂点を結ぶ図形 (枠線・面) は一切描かない。スロットとネームプレートだけを置く。
+  // 自分が常に手前 (下) に来るよう座席順を回転させ、時計回りの順番は実際の着席順と一致させる。
   const trickKey = state.trick.map(t => t.playerId + ':' + t.card.id).join('|');
   const trickChanged = trickKey !== prevTrickKey;
-  $('trickArea').innerHTML = '';
-  state.trick.forEach((t, idx) => {
-    const w = document.createElement('div');
-    w.className = 'trickCard' + (state.trickWinnerId === t.playerId ? ' winner' : '');
-    w.appendChild(cardEl(t.card, { playIn: trickChanged && idx === state.trick.length - 1 }));
-    const who = document.createElement('div'); who.className = 'who';
-    who.textContent = state.players.find(p => p.id === t.playerId)?.name || '';
-    w.appendChild(who);
-    const badge = document.createElement('div'); badge.className = 'winBadge'; badge.textContent = '👑 トリック獲得';
-    w.appendChild(badge);
-    $('trickArea').appendChild(w);
-  });
-  prevTrickKey = trickKey;
-  if (state.lastTrick && state.phase === 'playing' && !state.trick.length) {
-    const w = document.createElement('div'); w.className = 'lastTrickNote';
-    w.textContent = `前のトリックは ${state.players.find(p => p.id === state.lastTrick.winnerId)?.name || ''} が取ったよ`;
-    $('trickArea').appendChild(w);
+  const arena = $('trickArea'); arena.innerHTML = '';
+  const n = state.players.length;
+  const myIdx = Math.max(0, state.players.findIndex(p => p.id === state.youId));
+  const playedBy = new Map(state.trick.map(t => [t.playerId, t.card]));
+  // 正多角形の頂点: 中心から等距離 (px基準の等半径) に等角度で置くので、楕円に潰れない
+  const aW = arena.clientWidth || 900, aH = arena.clientHeight || 560;
+  const radius = Math.min(aW * 0.42, aH * 0.34);
+  for (let k = 0; k < n; k++) {
+    const p = state.players[(myIdx + k) % n];
+    // 頂点位置: 自分 (k=0) が下 (90°)、以降は時計回りに等間隔 (3人=正三角形/4人=ひし形/5人=正五角形…)
+    const ang = (90 + k * (360 / n)) * Math.PI / 180;
+    const x = (aW / 2 + radius * Math.cos(ang)) / aW * 100;
+    const y = (aH / 2 + radius * Math.sin(ang)) / aH * 100;
+    const slot = document.createElement('div');
+    slot.className = 'slot' + (state.currentTurnId === p.id ? ' turn' : '') + (state.trickWinnerId === p.id ? ' winner' : '') + (p.id === state.youId ? ' me' : '');
+    slot.style.left = `${x}%`; slot.style.top = `${y}%`;
+    const plate = document.createElement('div'); plate.className = 'plate';
+    plate.style.background = playerColor(p);
+    plate.textContent = `${p.name}${p.id === state.youId ? ' (あなた)' : ''}`;
+    const meta = document.createElement('div'); meta.className = 'slotMeta';
+    meta.textContent = `手札${p.handCount}枚 ・ 累計${p.totalScore}点${p.connected || p.isCpu ? '' : ' ・ 切断中'}`;
+    const card = playedBy.get(p.id);
+    slot.appendChild(plate);
+    if (card) {
+      const idx = state.trick.findIndex(t => t.playerId === p.id);
+      slot.appendChild(cardEl(card, { playIn: trickChanged && idx === state.trick.length - 1 }));
+      if (state.trickWinnerId === p.id) { const badge = document.createElement('div'); badge.className = 'winBadge'; badge.textContent = '👑 トリック獲得'; slot.appendChild(badge); }
+    } else {
+      const ph = document.createElement('div'); ph.className = 'slotEmpty';
+      ph.textContent = state.currentTurnId === p.id ? '考え中…' : '―';
+      slot.appendChild(ph);
+    }
+    slot.appendChild(meta);
+    arena.appendChild(slot);
   }
+  prevTrickKey = trickKey;
+  // 直前のトリックを振り返る表示
+  const ltp = $('lastTrickPanel');
+  if (state.lastTrick && (state.phase === 'playing' || state.phase === 'roundEnd')) {
+    const wname = state.players.find(p => p.id === state.lastTrick.winnerId)?.name || '';
+    const cards = state.lastTrick.cards.map(t => `${state.players.find(p => p.id === t.playerId)?.name || ''}: ${t.card.value}${SUIT[t.card.suit].split(' ')[0]}`).join(' / ');
+    ltp.textContent = `直前のトリック — ${wname} が獲得 (${cards})`;
+    ltp.classList.remove('hidden');
+  } else ltp.classList.add('hidden');
 
   // 手札: 新しく入ったカードだけ入場アニメーション
   const hand = $('hand'); hand.innerHTML = '';
@@ -165,7 +243,8 @@ function render() {
     else disabled = true;
     const isNew = !prevHandIds.has(c.id);
     if (isNew) newHandIds.add(c.id);
-    hand.appendChild(cardEl(c, { selected: selected.has(c.id), disabled, onclick, enter: isNew, delay: isNew ? Math.min(idx, 12) * 35 : 0 }));
+    const playable = state.phase === 'playing' && !state.trickResolving && state.currentTurnId === state.youId && !disabled;
+    hand.appendChild(cardEl(c, { selected: selected.has(c.id), disabled, playable, onclick, enter: isNew, delay: isNew ? Math.min(idx, 12) * 35 : 0 }));
   });
   prevHandIds = new Set(state.yourHand.map(c => c.id));
 
