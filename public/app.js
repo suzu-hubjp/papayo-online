@@ -34,8 +34,28 @@ function applyUiMode(mode, save) {
   if (save) localStorage.setItem(UI_MODE_KEY, mode);
   // 座標ベースのゴーストは旧レイアウト前提なので消去する (実カードの表示には影響しない)
   const layer = $('fxLayer'); if (layer) layer.innerHTML = '';
-  // アリーナの頂点位置は実サイズから再計算させる (状態・接続には触れない)
-  if (state) render();
+  // 【重要】切り替えでは render() しない。全体を再レンダーすると手札・場札・ログのDOMが
+  // 作り直され、進行中のアニメーション (場札を隠す処理やその復帰タイマー)、パス選択、
+  // クリック操作 (押下中に対象要素が差し替わるとクリック自体が成立しなくなる) と競合し、
+  // 短時間で複数回切り替えると操作できなくなる。表示モードで変わるのはアリーナの
+  // 実サイズだけなので、頂点位置だけを既存スロットに対して再計算する (状態・接続には触れない)。
+  repositionSlots();
+}
+// アリーナ内の各プレイヤースロットを、現在の実サイズに合わせて正多角形の頂点位置へ置き直す。
+// DOM要素は作り直さず style だけを更新する (render() の配置計算と同じ式・同じ順序)。
+function repositionSlots() {
+  if (!state || state.phase === 'lobby') return;
+  const arena = $('trickArea'); if (!arena) return;
+  const slots = arena.querySelectorAll('.slot');
+  const n = state.players.length;
+  if (!slots.length || slots.length !== n) return;
+  const aW = arena.clientWidth || 900, aH = arena.clientHeight || 560;
+  const radius = Math.min(aW * 0.42, aH * 0.34);
+  slots.forEach((slot, k) => {
+    const ang = (90 + k * (360 / n)) * Math.PI / 180;
+    slot.style.left = `${(aW / 2 + radius * Math.cos(ang)) / aW * 100}%`;
+    slot.style.top = `${(aH / 2 + radius * Math.sin(ang)) / aH * 100}%`;
+  });
 }
 $('uiPcBtn').onclick = () => applyUiMode('pc', true);
 $('uiSpBtn').onclick = () => applyUiMode('sp', true);
@@ -153,8 +173,10 @@ function playAnim(t, next, cap) {
   g.classList.add('ghost'); g.classList.remove('play-in');
   g.style.width = `${from.width}px`; g.style.height = `${from.height}px`;
   real.style.visibility = 'hidden';
-  flyGhost(g, from, to, { duration: 360 });
+  // 復帰タイマーは flyGhost より先に予約する。アニメーション側で例外があっても
+  // 実カードが hidden のまま残らないよう、復帰はこのタイマーが独立に保証する。
   setTimeout(() => { real.style.visibility = ''; }, 380);
+  flyGhost(g, from, to, { duration: 360 });
 }
 // 回収: 表示ラグ (サーバー側1250ms) の後、場札が勝者のネームプレートへ飛びながら縮小して消える (約400ms)
 function collectAnim(prev, next, cap) {
