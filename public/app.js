@@ -170,7 +170,23 @@ function connect(cb) {
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
     if (m.type === 'joined') { session = { code: m.code, token: m.token }; localStorage.setItem('papayo-online-room', JSON.stringify(session)); }
-    if (m.type === 'error') toast(m.message);
+    if (m.type === 'roomDissolved') {
+      // 部屋が解散された: 保存済みセッションを消してトップページに戻る (自動で古い部屋に戻らない)
+      session = null;
+      localStorage.removeItem('papayo-online-room');
+      state = null; selected.clear(); prevHandIds = new Set(); prevTrickKey = ''; renderedLogSeq = 0; lastNoticeText = '';
+      resetDissolveUi();
+      render();
+      toast(m.message || 'ホストが部屋を解散しました');
+      return;
+    }
+    if (m.type === 'error') {
+      // 解散済みなど、もう存在しない部屋への再接続はセッションを破棄してトップに留まる
+      if (session && (m.message.includes('部屋が見つかりません') || m.message.includes('再接続できませんでした'))) {
+        session = null; localStorage.removeItem('papayo-online-room');
+      }
+      toast(m.message);
+    }
     if (m.type === 'state') { const prev = state; const cap = captureRects(); state = m; render(); runAnimations(prev, m, cap); }
   };
   ws.onclose = () => toast('接続が切れました。再読み込みすると再接続できます');
@@ -188,6 +204,14 @@ if (session) connect(() => send({ type: 'reconnect', code: session.code, token: 
 
 $('addCpuBtn').onclick = () => send({ type: 'addCpu' });
 $('startBtn').onclick = () => send({ type: 'start' });
+// 部屋の解散 (ホスト専用・ロビーのみ): 誤操作防止に確認を1回挟む
+function resetDissolveUi() {
+  const c = $('dissolveConfirm'); if (c) c.classList.add('hidden');
+  const b = $('dissolveBtn'); if (b) b.disabled = false;
+}
+$('dissolveBtn').onclick = () => { $('dissolveConfirm').classList.remove('hidden'); $('dissolveBtn').disabled = true; };
+$('dissolveNo').onclick = resetDissolveUi;
+$('dissolveYes').onclick = () => send({ type: 'dissolve' });
 const pushSettings = () => { if (state && state.isHost) send({ type: 'settings', rounds: $('roundsSel').value, cpuLevel: $('cpuSel').value }); };
 $('roundsSel').onchange = pushSettings; $('cpuSel').onchange = pushSettings;
 
@@ -275,7 +299,7 @@ function render() {
   $('home').classList.toggle('hidden', inRoom);
   $('lobby').classList.toggle('hidden', !(inRoom && state.phase === 'lobby'));
   $('game').classList.toggle('hidden', !(inRoom && state.phase !== 'lobby'));
-  if (!inRoom) return;
+  if (!inRoom) { $('roomInfo').textContent = ''; return; }
   $('roomInfo').textContent = `ルーム: ${state.code}`;
   if (state.phase === 'lobby') {
     prevHandIds = new Set(); prevTrickKey = ''; renderedLogSeq = 0;
@@ -294,6 +318,9 @@ function render() {
       $('playerList').appendChild(li);
     }
     $('hostControls').style.display = state.isHost ? '' : 'none';
+    // 解散ボタンはホストにだけ出す (サーバー側でもホスト以外は解散できない)
+    $('dissolveControls').classList.toggle('hidden', !state.isHost);
+    if (!state.isHost) resetDissolveUi();
     $('roundsSel').value = state.settings.rounds; $('cpuSel').value = String(state.settings.cpuLevel);
     return;
   }

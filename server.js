@@ -77,7 +77,18 @@ function publicState(room, viewer) {
   };
 }
 function send(p, obj) { if (p.ws && p.ws.readyState === 1) p.ws.send(JSON.stringify(obj)); }
-function broadcast(room) { for (const p of room.players) if (!p.isCpu) send(p, publicState(room, p)); }
+function broadcast(room) { if (room.dissolved) return; for (const p of room.players) if (!p.isCpu) send(p, publicState(room, p)); }
+
+// ---------- 部屋の解散 (ホスト専用・ロビーのみ) ----------
+// 解散したらルームを完全に削除する。同じコード/再接続トークンでは二度と入れない。
+// 在室者全員に roomDissolved を通知し、クライアント側はセッションを消してトップへ戻る。
+function dissolveRoom(room) {
+  room.dissolved = true; // 以後の broadcast / 状態送信を止める
+  for (const p of room.players) {
+    if (!p.isCpu) send(p, { type: 'roomDissolved', message: 'ホストが部屋を解散しました。トップページに戻ります。' });
+  }
+  rooms.delete(room.code);
+}
 
 function resolveTotalRounds(room) {
   const s = room.settings.rounds;
@@ -277,6 +288,11 @@ wss.on('connection', (ws) => {
   ws.on('message', (raw) => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     try {
+      // 解散済みルームにぶら下がったままの接続は、在室扱いを解除してから処理する
+      if (myRoom && myRoom.dissolved && !['create', 'join', 'reconnect'].includes(m.type)) {
+        me = null; myRoom = null;
+        throw new Error('部屋は解散されました');
+      }
       switch (m.type) {
         case 'create': {
           const room = { code: newCode(), players: [], phase: 'lobby', settings: { rounds: 'players', cpuLevel: 3 },
@@ -354,6 +370,13 @@ wss.on('connection', (ws) => {
           if (!me || !myRoom || !me.isHost || myRoom.phase !== 'roundEnd') throw new Error('次のラウンドへ進めません');
           myRoom.round++; startRound(myRoom); break;
         }
+        case 'dissolve': {
+          if (!me || !myRoom || !me.isHost) throw new Error('ホストだけが部屋を解散できます');
+          if (myRoom.phase !== 'lobby') throw new Error('解散できるのはロビーだけです (ゲーム中は中断投票を使ってください)');
+          dissolveRoom(myRoom);
+          me = null; myRoom = null; // ホスト自身の接続も在室扱いを解除 (通知は全員に送信済み)
+          break;
+        }
         case 'backToLobby': {
           if (!me || !myRoom || !me.isHost) throw new Error('ホストだけが戻せます');
           myRoom.phase = 'lobby'; myRoom.trick = []; myRoom.winnerIds = null; myRoom.log = []; myRoom.trickResolving = false; myRoom.trickWinnerId = null; myRoom.abortVote = null;
@@ -363,7 +386,7 @@ wss.on('connection', (ws) => {
       }
     } catch (e) { ws.send(JSON.stringify({ type: 'error', message: e.message })); }
   });
-  ws.on('close', () => { if (me) { me.connected = false; me.ws = null; if (myRoom) { onPlayerDisconnected(myRoom, me); broadcast(myRoom); } } });
+  ws.on('close', () => { if (me) { me.connected = false; me.ws = null; if (myRoom && !myRoom.dissolved) { onPlayerDisconnected(myRoom, me); broadcast(myRoom); } } });
 });
 
 server.listen(PORT, () => console.log(`Papayo online server listening on ${PORT}`));

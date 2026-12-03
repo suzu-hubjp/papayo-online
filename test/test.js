@@ -8,13 +8,14 @@ const PORT = 34567;
 const URL = `ws://127.0.0.1:${PORT}`;
 
 function client(name) {
-  const c = { name, ws: null, state: null, joined: null, rawStates: [], waiters: [] };
+  const c = { name, ws: null, state: null, joined: null, rawStates: [], waiters: [], dissolved: null };
   c.connect = () => new Promise((res, rej) => {
     c.ws = new WebSocket(URL);
     c.ws.on('open', res); c.ws.on('error', rej);
     c.ws.on('message', raw => {
       const m = JSON.parse(raw);
       if (m.type === 'joined') c.joined = m;
+      if (m.type === 'roomDissolved') c.dissolved = m;
       if (m.type === 'state') { c.state = m; c.rawStates.push(raw.toString()); }
       if (m.type === 'error') c.lastError = m.message;
       c.waiters = c.waiters.filter(w => !w());
@@ -150,6 +151,55 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     trio[1].send({ type: 'voteAbort', agree: true });
     await trio[0].waitFor(s => s.phase === 'lobby');
     assert(trio[0].state.phase === 'lobby', '切断者を除く全員同意で中断できる');
+
+    // --- 部屋の解散テスト: ホストだけがロビーで解散でき、全員に通知され、ルームが完全に消える ---
+    const waitUntil = async (fn, ms = 5000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await sleep(50); } return fn(); };
+    const roomsCount = async () => (await (await fetch(`http://127.0.0.1:${PORT}/health`)).json()).rooms;
+    const dHost = client('解散ホスト'), dGuest = client('解散ゲスト');
+    await dHost.connect(); await dGuest.connect();
+    dHost.send({ type: 'create', name: '解散ホスト', fast: true });
+    await dHost.waitFor(s => s.phase === 'lobby');
+    const dcode = dHost.joined.code;
+    dGuest.send({ type: 'join', name: '解散ゲスト', code: dcode });
+    await dGuest.waitFor(s => s.phase === 'lobby' && s.players.length === 2);
+    const gToken = dGuest.joined.token;
+    const roomsBefore = await roomsCount();
+    // ホスト以外は解散できない
+    dGuest.lastError = null;
+    dGuest.send({ type: 'dissolve' });
+    await sleep(350);
+    assert(!!dGuest.lastError && dGuest.lastError.includes('ホストだけ'), `ホスト以外は解散できない (error=${dGuest.lastError})`);
+    assert((await roomsCount()) === roomsBefore, '権限のない解散ではルームは消えない');
+    // ホストが解散 → 全員に通知され、ルームが完全に削除される
+    dHost.send({ type: 'dissolve' });
+    assert(await waitUntil(() => dHost.dissolved && dGuest.dissolved), '解散がホストと参加者全員に通知される');
+    assert(dGuest.dissolved.message.includes('解散'), '参加者に「ホストが部屋を解散しました」通知が届く');
+    assert((await roomsCount()) === roomsBefore - 1, '解散でルームがサーバーから削除される');
+    // 旧コードではもう入れない
+    const dNew = client('解散後参加'); await dNew.connect();
+    dNew.lastError = null;
+    dNew.send({ type: 'join', name: '解散後参加', code: dcode });
+    await sleep(350);
+    assert(!!dNew.lastError && dNew.lastError.includes('部屋が見つかりません'), `解散後は旧コードで入室できない (error=${dNew.lastError})`);
+    // 旧トークンでも再接続できない
+    dGuest.lastError = null;
+    dGuest.send({ type: 'reconnect', code: dcode, token: gToken });
+    await sleep(350);
+    assert(!!dGuest.lastError && dGuest.lastError.includes('部屋が見つかりません'), `解散後は旧トークンで再接続できない (error=${dGuest.lastError})`);
+    // ゲーム進行中は解散できない (ロビーのみ)
+    const dHost2 = client('解散不可ホスト'); await dHost2.connect();
+    dHost2.send({ type: 'create', name: '解散不可ホスト', fast: true });
+    await dHost2.waitFor(s => s.phase === 'lobby');
+    dHost2.send({ type: 'addCpu' }); dHost2.send({ type: 'addCpu' });
+    await dHost2.waitFor(s => s.players.length === 3);
+    dHost2.send({ type: 'settings', rounds: '1', cpuLevel: 3 }); await sleep(120);
+    dHost2.send({ type: 'start' });
+    await dHost2.waitFor(s => s.phase === 'passing');
+    dHost2.lastError = null;
+    dHost2.send({ type: 'dissolve' });
+    await sleep(350);
+    assert(!!dHost2.lastError && dHost2.lastError.includes('ロビーだけ'), `ゲーム進行中は解散できない (error=${dHost2.lastError})`);
+    assert(dHost2.state.phase === 'passing', '進行中のゲームは解散エラーで壊れない');
 
     // --- CPU席テスト: 別ルームでホスト+CPU3でも回る ---
     const solo = client('ソロ'); await solo.connect();

@@ -38,6 +38,16 @@
     <button id="startBtn" class="primary">ゲームスタート</button>
   </div>
   <p class="note">3〜8人でスタートできます。人数が足りなければCPUを追加してね。</p>
+  <div id="dissolveControls" class="box dangerBox hidden">
+    <h3>部屋を解散</h3>
+    <p class="note">何かあって部屋を立て直したいときは、ホストがこの部屋を解散できます。解散すると全員トップページに戻り、このルームコードではもう入れなくなります。</p>
+    <button id="dissolveBtn" class="danger">部屋を解散する</button>
+    <div id="dissolveConfirm" class="hidden">
+      <p class="confirmText">本当に解散しますか？全員トップページに戻ります。この操作は取り消せません。</p>
+      <button id="dissolveYes" class="danger">解散する</button>
+      <button id="dissolveNo">やめる</button>
+    </div>
+  </div>
 </section>
 
 <section id="game" class="hidden">

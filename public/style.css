@@ -18,6 +18,9 @@ input,select{font-size:16px;padding:10px;border-radius:8px;border:1px solid #a98
 button{font-size:16px;padding:10px 18px;border-radius:10px;border:0;background:#f3e9d2;color:#3a2a18;margin:6px 4px;cursor:pointer;box-shadow:0 1px 3px #0003}
 button:hover{filter:brightness(1.04)}
 button.primary{background:#ffd83d;font-weight:700}button:disabled{opacity:.45;cursor:default}
+button.danger{background:#e05252;color:#fff;font-weight:700}
+.dangerBox{border-color:#e0525280;background:#fff5f5cc}
+.dangerBox .confirmText{font-weight:700;color:#a52a2a}
 .box{background:#fffdf7cc;border:1px solid #b99b6480;border-radius:12px;padding:14px;margin:12px 0;box-shadow:0 2px 8px #7a5a2622}.hidden{display:none!important}
 .code{font-size:24px;letter-spacing:3px;background:#4a3016;color:#ffe9a8;padding:2px 10px;border-radius:8px}
 .note{color:#6b5232;font-size:14px}label{display:block;margin:6px 0}
