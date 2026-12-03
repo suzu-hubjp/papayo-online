@@ -10,7 +10,12 @@ body{
     linear-gradient(180deg,#e3c99e 0%,#d9bd93 45%,#cdae7c 100%);
   background-attachment:fixed;
 }
-header{max-width:1440px;margin:0 auto;display:flex;align-items:baseline;gap:16px;flex-wrap:wrap}
+header{max-width:1440px;margin:0 auto;display:flex;align-items:center;gap:16px;flex-wrap:wrap;position:sticky;top:0;z-index:60;background:#e9d3a8e6;border-radius:0 0 12px 12px;padding:2px 10px 6px;box-shadow:0 2px 8px #7a5a2622}
+/* ===== UIモード切り替えトグル (全画面共通・ヘッダー内) ===== */
+#uiModeBar{margin-left:auto;display:flex;align-items:center;gap:6px;background:#fffdf7cc;border:1px solid #b99b6480;border-radius:999px;padding:4px 6px}
+.uiModeLabel{font-size:13px;font-weight:700;color:#6b5232;padding-left:6px}
+.uiModeBtn{font-size:14px;padding:7px 13px;margin:0;border-radius:999px;box-shadow:none;background:transparent;min-height:38px}
+.uiModeBtn.active{background:#ffd83d;font-weight:800;box-shadow:0 1px 3px #0003}
 h1{font-size:26px;margin:6px 0;color:#4a3016;text-shadow:0 1px 0 #fff8}
 h2{font-size:19px}h3{margin:10px 0 6px}
 #home,#lobby{max-width:720px;margin:0 auto}
@@ -137,17 +142,30 @@ button.card,div.card.clickable{cursor:pointer}
 @keyframes turnPulse{0%{box-shadow:0 0 0 0 rgba(255,216,61,.85)}100%{box-shadow:0 0 0 16px rgba(255,216,61,0)}}
 .slot.turn-pulse .plate{animation:turnPulse .65s ease-out 2}
 
-/* ===== スマホ幅フォールバック (最適化の優先はPC) ===== */
-@media (max-width:900px){
-  body{padding:10px}
-  #game{grid-template-columns:1fr}
-  .sidePanel{position:static;max-height:none}
-  #gameLog{max-height:260px}
-  .card{width:64px;height:92px}
-  .card .center .big{font-size:32px}.card .corner .num{font-size:15px}
-  #trickArea.arena{height:430px}
-  .slot{width:104px}
-  .slot .card,.slot .slotEmpty{width:62px;height:88px}
-  .slot .plate{max-width:104px;font-size:12px}
-}
+/* ===== UIモード: スマホ表示 (body.ui-sp) =====
+   デフォルト (body.ui-pc / クラスなし) がPC表示で、上記までのスタイルがそのままPCレイアウト。
+   スマホ表示はこのブロックだけが上書きする。初回の自動判定 (画面幅) は app.js 側で行い、
+   一度手動で選んだらそちらが優先されるため、メディアクエリによる自動切替は置いていない
+   (手動モードと競合させない)。モードは端末ごとの設定なので、同じ部屋でも各自バラバラでよい。 */
+body.ui-sp{padding:10px 8px 22px}
+body.ui-sp h1{font-size:20px}
+body.ui-sp #uiModeBar{margin-left:0}
+body.ui-sp button{min-height:48px;padding:12px 18px}         /* タップ領域を大きめに */
+body.ui-sp .uiModeBtn{min-height:38px;padding:7px 13px}
+body.ui-sp #game{grid-template-columns:1fr;gap:12px}          /* 1カラム: 卓→手札→スコア/ログの順に積む */
+body.ui-sp .sidePanel{position:static;max-height:none}
+body.ui-sp #gameLog{max-height:240px;min-height:120px}
+body.ui-sp #statusBar{font-size:15px;padding:10px 12px}
+body.ui-sp #hand{gap:8px}
+body.ui-sp .card{width:74px;height:106px}                     /* 手札はタップしやすい大きさを確保 */
+body.ui-sp .card .center .big{font-size:36px}
+body.ui-sp .card.P .center .big{font-size:31px}
+body.ui-sp .card .corner .num{font-size:16px}
+body.ui-sp #trickArea.arena{height:440px}                     /* アリーナは幅に合わせて縮小 (頂点配置は維持) */
+body.ui-sp .slot{width:106px}
+body.ui-sp .slot .card,body.ui-sp .slot .slotEmpty{width:62px;height:88px}
+body.ui-sp .slot .plate{max-width:106px;font-size:12px}
+body.ui-sp .slot .slotMeta{font-size:11px}
+body.ui-sp .deckPile{width:50px;height:72px}
+body.ui-sp .diceChip{font-size:13.5px;padding:4px 10px}
 #toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#b00020;color:#fff;padding:10px 16px;border-radius:10px;display:none;max-width:90%;z-index:50}

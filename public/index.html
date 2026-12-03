@@ -7,7 +7,16 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><h1>🃏 パパヨー オンライン</h1><div id="roomInfo"></div></header>
+<header>
+  <h1>🃏 パパヨー オンライン</h1>
+  <div id="roomInfo"></div>
+  <!-- UIモード切り替え: 端末ごとのローカル設定。部屋や対戦には影響しないので、各自が好きな表示で一緒に遊べる -->
+  <div id="uiModeBar" role="group" aria-label="表示モードの切り替え">
+    <span class="uiModeLabel">表示</span>
+    <button id="uiPcBtn" class="uiModeBtn" type="button">🖥 PC表示</button>
+    <button id="uiSpBtn" class="uiModeBtn" type="button">📱 スマホ表示</button>
+  </div>
+</header>
 
 <section id="home">
   <label>あなたの名前 <input id="nameInput" maxlength="16" placeholder="例：たろう"></label>

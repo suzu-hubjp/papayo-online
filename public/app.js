@@ -14,6 +14,33 @@ let renderedLogSeq = 0;        // ログの新規行アニメーション用
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; setTimeout(() => t.style.display = 'none', 3000); }
 
+/* ===== UIモード (PC表示 / スマホ表示) =====
+   端末ごとのローカル設定で、サーバー・ルーム・対戦相手には一切影響しない (クロスプレイ対応)。
+   切り替えは body のクラスを差し替えるだけで、再読み込みも WebSocket 切断も発生しない。
+   そのため部屋から退出させられることはなく、手札や進行状態もそのまま保持される。
+   選択はルームセッションとは別キーに保存し、切り替え処理はセッション保存には一切触れない。 */
+const UI_MODE_KEY = 'papayo-ui-mode';
+let uiMode = (() => {
+  const saved = localStorage.getItem(UI_MODE_KEY);
+  if (saved === 'pc' || saved === 'sp') return saved; // 手動選択が最優先
+  return window.innerWidth <= 900 ? 'sp' : 'pc';       // 初回だけ画面幅から自動判定
+})();
+function applyUiMode(mode, save) {
+  uiMode = mode;
+  document.body.classList.toggle('ui-pc', mode === 'pc');
+  document.body.classList.toggle('ui-sp', mode === 'sp');
+  $('uiPcBtn').classList.toggle('active', mode === 'pc');
+  $('uiSpBtn').classList.toggle('active', mode === 'sp');
+  if (save) localStorage.setItem(UI_MODE_KEY, mode);
+  // 座標ベースのゴーストは旧レイアウト前提なので消去する (実カードの表示には影響しない)
+  const layer = $('fxLayer'); if (layer) layer.innerHTML = '';
+  // アリーナの頂点位置は実サイズから再計算させる (状態・接続には触れない)
+  if (state) render();
+}
+$('uiPcBtn').onclick = () => applyUiMode('pc', true);
+$('uiSpBtn').onclick = () => applyUiMode('sp', true);
+applyUiMode(uiMode, false);
+
 /* ===== 移動アニメーション (FLIP風ゴースト方式) =====
    ゴーストは #fxLayer 上の使い捨て要素で、実DOMのカードとは分離して管理する。
    状態の再描画で実カードが作り直されても、ゴースト側だけが飛んで消えるので二重表示・消失が起きない。
