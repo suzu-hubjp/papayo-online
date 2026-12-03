@@ -13,6 +13,156 @@ let prevTrickKey = '';         // 場札アニメーション用
 let renderedLogSeq = 0;        // ログの新規行アニメーション用
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; setTimeout(() => t.style.display = 'none', 3000); }
+
+/* ===== 移動アニメーション (FLIP風ゴースト方式) =====
+   ゴーストは #fxLayer 上の使い捨て要素で、実DOMのカードとは分離して管理する。
+   状態の再描画で実カードが作り直されても、ゴースト側だけが飛んで消えるので二重表示・消失が起きない。
+   他人のカードの移動は必ず裏面ゴーストで表現し、手札の中身は一切使わない。 */
+const REDUCED = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+const slotEl = pid => document.querySelector(`#trickArea .slot[data-player-id="${pid}"]`);
+const slotRectOf = pid => { const el = slotEl(pid); return el ? el.getBoundingClientRect() : null; };
+const handAreaRect = () => { const el = $('hand'); return el ? el.getBoundingClientRect() : null; };
+const deckRectOf = () => { const el = document.querySelector('#trickArea .deckPile'); return el ? el.getBoundingClientRect() : null; };
+// 再描画の直前に、現在の手札カードとスロットの実位置を記録しておく (移動の発生元になる)
+function captureRects() {
+  const handRects = new Map(), slotRects = new Map(), slotCardRects = new Map();
+  document.querySelectorAll('#hand .card[data-card-id]').forEach(el => handRects.set(el.dataset.cardId, el.getBoundingClientRect()));
+  document.querySelectorAll('#trickArea .slot[data-player-id]').forEach(el => {
+    slotRects.set(el.dataset.playerId, el.getBoundingClientRect());
+    const c = el.querySelector('.card'); if (c) slotCardRects.set(el.dataset.playerId, c.getBoundingClientRect());
+  });
+  return { handRects, slotRects, slotCardRects };
+}
+function backGhost(w = 54, h = 76) {
+  const d = document.createElement('div');
+  d.className = 'card ghost back';
+  d.style.width = `${w}px`; d.style.height = `${h}px`;
+  return d;
+}
+// from の中心から to の中心へ、ゴーストを実際に移動させる
+function flyGhost(el, from, to, opts = {}) {
+  if (REDUCED || !from || !to) return;
+  const layer = $('fxLayer'); if (!layer) return;
+  const duration = opts.duration || 420, delay = opts.delay || 0;
+  el.style.left = `${from.left}px`; el.style.top = `${from.top}px`;
+  if (!el.style.width) { el.style.width = `${from.width}px`; el.style.height = `${from.height}px`; }
+  layer.appendChild(el);
+  const tw = el.offsetWidth || from.width, th = el.offsetHeight || from.height;
+  const dx = (to.left + to.width / 2) - (from.left + tw / 2);
+  const dy = (to.top + to.height / 2) - (from.top + th / 2);
+  const s = opts.endScale != null ? opts.endScale : Math.max(.2, Math.min(1.3, to.width / Math.max(tw, 1)));
+  const anim = el.animate([
+    { transform: 'translate(0,0) scale(1)', opacity: 1 },
+    { transform: `translate(${dx}px,${dy}px) scale(${s})`, opacity: opts.endOpacity != null ? opts.endOpacity : 1 },
+  ], { duration, delay, easing: 'cubic-bezier(.22,.8,.32,1)', fill: 'forwards' });
+  const done = () => el.remove();
+  if (anim) { anim.onfinish = done; anim.oncancel = done; }
+  setTimeout(done, delay + duration + 150); // 保険: 終了イベントが来なくても必ず消す
+}
+window.addEventListener('resize', () => { const l = $('fxLayer'); if (l) l.innerHTML = ''; });
+
+function runAnimations(prev, next, cap) {
+  if (!prev || REDUCED) return;
+  try {
+    // 6. 手番移行パルス
+    if (next.currentTurnId && next.currentTurnId !== prev.currentTurnId) {
+      const s = slotEl(next.currentTurnId); if (s) s.classList.add('turn-pulse');
+    }
+    // 1. 配布: 山札 (卓中央) → 各プレイヤーの持ち札方向
+    if (next.phase === 'passing' && prev.phase !== 'passing') dealAnim(next);
+    // 2. パス受け取り: 右隣 → 各プレイヤーの持ち札方向
+    if (prev.phase === 'passing' && next.phase === 'playing') passAnim(next);
+    // 5. ダイス
+    if (next.papayooSuit && next.papayooSuit !== prev.papayooSuit) diceAnim(next);
+    // 3. 出す: 新しく場に出たカードを発生元からスロットへ飛ばす
+    const prevPlayed = new Set((prev.trick || []).map(t => `${t.playerId}:${t.card.id}`));
+    for (const t of (next.trick || [])) if (!prevPlayed.has(`${t.playerId}:${t.card.id}`)) playAnim(t, next, cap);
+    // 4. トリック回収: 場札全部が勝者の方へ飛んで縮む
+    if (prev.trickResolving && prev.trick && prev.trick.length && next.trick.length === 0 && next.lastTrick) collectAnim(prev, next, cap);
+  } catch (e) { /* アニメーションの失敗でゲーム表示を止めない */ }
+}
+// 配布: 中央の山札から、自分の分は手札エリアへ、他人の分はその人のスロット (持ち札表示) へ順に集まる
+function dealAnim(next) {
+  const deck = deckRectOf(); if (!deck) return;
+  const per = Math.min((next.players[0] && next.yourHand.length) || (next.players[0] && next.players[0].handCount) || 0, 6);
+  next.players.forEach((p, order) => {
+    const dest = p.id === next.youId ? handAreaRect() : slotRectOf(p.id);
+    if (!dest) return;
+    for (let i = 0; i < per; i++) {
+      const g = backGhost(54, 76);
+      const from = { left: deck.left + deck.width / 2 - 27, top: deck.top + deck.height / 2 - 38, width: 54, height: 76 };
+      const to = { left: dest.left + dest.width / 2 - 27 + ((i % 3) - 1) * 12, top: dest.top + dest.height / 2 - 38, width: 54, height: 76 };
+      flyGhost(g, from, to, { duration: 430, delay: i * 80 + order * 45, endScale: p.id === next.youId ? .95 : .55, endOpacity: 0 });
+    }
+  });
+}
+// パス: 渡す人の持ち札位置から、受け取る人の持ち札位置へ裏面の束が飛ぶ (自分⇔隣も含む全員分)
+function passAnim(next) {
+  const n = next.players.length;
+  const count = Math.min(next.passCount || 3, 3);
+  next.players.forEach((p, i) => {
+    const srcP = next.players[(i - 1 + n) % n]; // p は右隣 (配列の前) から受け取る
+    const src = srcP.id === next.youId ? handAreaRect() : slotRectOf(srcP.id);
+    const dest = p.id === next.youId ? handAreaRect() : slotRectOf(p.id);
+    if (!src || !dest) return;
+    for (let k = 0; k < count; k++) {
+      const g = backGhost(54, 76);
+      const from = { left: src.left + src.width / 2 - 27, top: src.top + src.height / 2 - 38, width: 54, height: 76 };
+      const to = { left: dest.left + dest.width / 2 - 27 + (k - 1) * 9, top: dest.top + dest.height / 2 - 38, width: 54, height: 76 };
+      flyGhost(g, from, to, { duration: 460, delay: k * 110, endScale: p.id === next.youId ? .95 : .55, endOpacity: 0 });
+    }
+  });
+}
+// 出す: 自分は手札の実位置から、他人はその人のスロット付近から、場札スロットへ飛ばす。実カードは着地まで隠す
+function playAnim(t, next, cap) {
+  const slot = slotEl(t.playerId); if (!slot) return;
+  const real = slot.querySelector('.card'); if (!real) return;
+  const to = real.getBoundingClientRect();
+  const from = t.playerId === next.youId
+    ? (cap.handRects.get(t.card.id) || handAreaRect())
+    : (cap.slotRects.get(t.playerId) || slot.getBoundingClientRect());
+  if (!from) return;
+  const g = cardEl(t.card);
+  g.classList.add('ghost'); g.classList.remove('play-in');
+  g.style.width = `${from.width}px`; g.style.height = `${from.height}px`;
+  real.style.visibility = 'hidden';
+  flyGhost(g, from, to, { duration: 360 });
+  setTimeout(() => { real.style.visibility = ''; }, 380);
+}
+// 回収: 表示ラグ (サーバー側1250ms) の後、場札が勝者のネームプレートへ飛びながら縮小して消える (約400ms)
+function collectAnim(prev, next, cap) {
+  const wSlot = slotEl(next.lastTrick.winnerId); if (!wSlot) return;
+  const plate = wSlot.querySelector('.plate');
+  const to = (plate || wSlot).getBoundingClientRect();
+  prev.trick.forEach((t, i) => {
+    const from = cap.slotCardRects.get(t.playerId); if (!from) return;
+    const g = cardEl(t.card);
+    g.classList.add('ghost'); g.classList.remove('play-in');
+    g.style.width = `${from.width}px`; g.style.height = `${from.height}px`;
+    flyGhost(g, from, to, { duration: 400, delay: i * 35, endScale: .22, endOpacity: .2 });
+  });
+}
+// ダイス: スート記号が短時間コロコロ切り替わってから確定スートで止まり、ポップする (約560ms、クライアント完結)
+let diceTimer = null;
+function diceAnim(next) {
+  const chip = document.querySelector('#trickArea .diceChip'); if (!chip) return;
+  const marks = ['♠', '♥', '♣', '♦'];
+  const finalMark = { S: '♠', H: '♥', C: '♣', D: '♦' }[next.papayooSuit];
+  const finalName = { S: 'スペード', H: 'ハート', C: 'クラブ', D: 'ダイヤ' }[next.papayooSuit];
+  chip.classList.add('rolling');
+  let i = 0;
+  clearInterval(diceTimer);
+  diceTimer = setInterval(() => {
+    chip.textContent = `🎲 ${marks[i % 4]} …`;
+    i++;
+    if (i >= 8) {
+      clearInterval(diceTimer);
+      chip.classList.remove('rolling');
+      chip.textContent = `🎲 パパヨー: ${finalMark} ${finalName}の7`;
+      chip.classList.add('pop');
+    }
+  }, 70);
+}
 function connect(cb) {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   ws = new WebSocket(`${proto}//${location.host}`);
@@ -21,7 +171,7 @@ function connect(cb) {
     const m = JSON.parse(ev.data);
     if (m.type === 'joined') { session = { code: m.code, token: m.token }; localStorage.setItem('papayo-online-room', JSON.stringify(session)); }
     if (m.type === 'error') toast(m.message);
-    if (m.type === 'state') { state = m; render(); }
+    if (m.type === 'state') { const prev = state; const cap = captureRects(); state = m; render(); runAnimations(prev, m, cap); }
   };
   ws.onclose = () => toast('接続が切れました。再読み込みすると再接続できます');
 }
@@ -188,6 +338,14 @@ function render() {
   const trickKey = state.trick.map(t => t.playerId + ':' + t.card.id).join('|');
   const trickChanged = trickKey !== prevTrickKey;
   const arena = $('trickArea'); arena.innerHTML = '';
+  // 卓中央に山札 (配布アニメーションの発生元)。頂点配置の図形とは無関係に中央へ置く
+  const deckEl = document.createElement('div'); deckEl.className = 'deckPile card back'; deckEl.textContent = '山札';
+  arena.appendChild(deckEl);
+  if (state.papayooSuit && state.phase === 'playing') {
+    const chip = document.createElement('div'); chip.className = 'diceChip';
+    chip.textContent = `🎲 パパヨー: ${SUIT[state.papayooSuit]}`;
+    arena.appendChild(chip);
+  }
   const n = state.players.length;
   const myIdx = Math.max(0, state.players.findIndex(p => p.id === state.youId));
   const playedBy = new Map(state.trick.map(t => [t.playerId, t.card]));
@@ -201,6 +359,7 @@ function render() {
     const x = (aW / 2 + radius * Math.cos(ang)) / aW * 100;
     const y = (aH / 2 + radius * Math.sin(ang)) / aH * 100;
     const slot = document.createElement('div');
+    slot.dataset.playerId = p.id;
     slot.className = 'slot' + (state.currentTurnId === p.id ? ' turn' : '') + (state.trickWinnerId === p.id ? ' winner' : '') + (p.id === state.youId ? ' me' : '');
     slot.style.left = `${x}%`; slot.style.top = `${y}%`;
     const plate = document.createElement('div'); plate.className = 'plate';
@@ -212,7 +371,9 @@ function render() {
     slot.appendChild(plate);
     if (card) {
       const idx = state.trick.findIndex(t => t.playerId === p.id);
-      slot.appendChild(cardEl(card, { playIn: trickChanged && idx === state.trick.length - 1 }));
+      const ce = cardEl(card, { playIn: trickChanged && idx === state.trick.length - 1 });
+      ce.dataset.playerId = p.id;
+      slot.appendChild(ce);
       if (state.trickWinnerId === p.id) { const badge = document.createElement('div'); badge.className = 'winBadge'; badge.textContent = '👑 トリック獲得'; slot.appendChild(badge); }
     } else {
       const ph = document.createElement('div'); ph.className = 'slotEmpty';
@@ -244,7 +405,9 @@ function render() {
     const isNew = !prevHandIds.has(c.id);
     if (isNew) newHandIds.add(c.id);
     const playable = state.phase === 'playing' && !state.trickResolving && state.currentTurnId === state.youId && !disabled;
-    hand.appendChild(cardEl(c, { selected: selected.has(c.id), disabled, playable, onclick, enter: isNew, delay: isNew ? Math.min(idx, 12) * 35 : 0 }));
+    const he = cardEl(c, { selected: selected.has(c.id), disabled, playable, onclick, enter: isNew, delay: isNew ? Math.min(idx, 12) * 35 : 0 });
+    he.dataset.cardId = c.id;
+    hand.appendChild(he);
   });
   prevHandIds = new Set(state.yourHand.map(c => c.id));
 
