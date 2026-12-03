@@ -40,13 +40,25 @@
 </section>
 
 <section id="game" class="hidden">
-  <div id="statusBar"></div>
-  <div id="scoreBar"></div>
-  <div id="trickArea"></div>
-  <div id="actionArea"></div>
-  <h3>あなたの手札</h3>
-  <div id="hand"></div>
-  <div id="resultArea"></div>
+  <div class="gameMain">
+    <div id="statusBar"></div>
+    <h3 class="areaTitle">場札（トリック）</h3>
+    <div id="trickArea"></div>
+    <div id="actionArea"></div>
+    <h3 class="areaTitle">あなたの手札</h3>
+    <div id="hand"></div>
+    <div id="resultArea"></div>
+  </div>
+  <aside class="sidePanel">
+    <div class="sideBox">
+      <h3>プレイヤー</h3>
+      <div id="scoreBar"></div>
+    </div>
+    <div class="sideBox logBox">
+      <h3>対戦ログ</h3>
+      <div id="gameLog" aria-live="polite"></div>
+    </div>
+  </aside>
 </section>
 
 <div id="toast"></div>

@@ -1,21 +1,110 @@
-*{box-sizing:border-box}body{font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;margin:0;background:#17351f;color:#fff;padding:12px;max-width:720px;margin:0 auto}
-h1{font-size:20px;margin:6px 0}h2{font-size:17px}h3{margin:10px 0 6px}
-input,select{font-size:16px;padding:10px;border-radius:8px;border:1px solid #888;width:100%;margin:6px 0}
-button{font-size:16px;padding:10px 16px;border-radius:10px;border:0;background:#e8e8e8;color:#111;margin:6px 4px}
-button.primary{background:#ffd83d;font-weight:700}button:disabled{opacity:.45}
-.box{background:#ffffff1c;border-radius:12px;padding:12px;margin:12px 0}.hidden{display:none}
-.code{font-size:24px;letter-spacing:3px;background:#0006;padding:2px 10px;border-radius:8px}
-.note{color:#cfe6cf;font-size:13px}label{display:block;margin:6px 0}
-#playerList{list-style:none;padding:0}#playerList li{background:#ffffff1c;padding:8px 12px;border-radius:8px;margin:5px 0}
-#hand{display:flex;flex-wrap:wrap;gap:6px}
-.card{min-width:52px;padding:8px 4px;border-radius:8px;background:#fff;color:#111;text-align:center;font-weight:700;border:3px solid transparent;cursor:pointer;user-select:none}
-.card small{display:block;font-weight:400;font-size:11px}
-.card.S{border-color:#356ac3}.card.H{border-color:#e05299}.card.C{border-color:#d9a400}.card.D{border-color:#e07b24}.card.P{background:#222;color:#fff;border-color:#000}
-.card.selected{outline:4px solid #ffd83d;transform:translateY(-6px)}
-.card.disabled{opacity:.35;cursor:default}
-.card.papayoo{box-shadow:0 0 0 3px #ff5252 inset}
-#trickArea{display:flex;gap:8px;flex-wrap:wrap;min-height:76px;background:#0003;border-radius:12px;padding:10px}
-.trickCard{text-align:center;font-size:12px}
-#statusBar{background:#ffd83d;color:#111;border-radius:10px;padding:10px;font-weight:700;margin:8px 0}
-#scoreBar{font-size:14px;line-height:1.7}
-#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#b00020;color:#fff;padding:10px 16px;border-radius:10px;display:none;max-width:90%}
+*{box-sizing:border-box}
+/* ===== 木目調の薄茶背景 (外部画像なし・CSSグラデーションのみ) ===== */
+body{
+  font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;margin:0;color:#3a2a18;padding:16px 20px 28px;
+  background-color:#d9bd93;
+  background-image:
+    repeating-linear-gradient(93deg, rgba(146,104,58,.10) 0 2px, transparent 2px 26px),
+    repeating-linear-gradient(88deg, rgba(255,244,214,.16) 0 3px, transparent 3px 44px),
+    repeating-linear-gradient(0deg, rgba(120,82,40,.06) 0 1px, transparent 1px 7px),
+    linear-gradient(180deg,#e3c99e 0%,#d9bd93 45%,#cdae7c 100%);
+  background-attachment:fixed;
+}
+header{max-width:1440px;margin:0 auto;display:flex;align-items:baseline;gap:16px;flex-wrap:wrap}
+h1{font-size:26px;margin:6px 0;color:#4a3016;text-shadow:0 1px 0 #fff8}
+h2{font-size:19px}h3{margin:10px 0 6px}
+#home,#lobby{max-width:720px;margin:0 auto}
+input,select{font-size:16px;padding:10px;border-radius:8px;border:1px solid #a98d5f;width:100%;margin:6px 0;background:#fffdf7;color:#3a2a18}
+button{font-size:16px;padding:10px 18px;border-radius:10px;border:0;background:#f3e9d2;color:#3a2a18;margin:6px 4px;cursor:pointer;box-shadow:0 1px 3px #0003}
+button:hover{filter:brightness(1.04)}
+button.primary{background:#ffd83d;font-weight:700}button:disabled{opacity:.45;cursor:default}
+.box{background:#fffdf7cc;border:1px solid #b99b6480;border-radius:12px;padding:14px;margin:12px 0;box-shadow:0 2px 8px #7a5a2622}.hidden{display:none!important}
+.code{font-size:24px;letter-spacing:3px;background:#4a3016;color:#ffe9a8;padding:2px 10px;border-radius:8px}
+.note{color:#6b5232;font-size:14px}label{display:block;margin:6px 0}
+#playerList{list-style:none;padding:0}#playerList li{background:#fffdf7cc;padding:10px 14px;border-radius:8px;margin:5px 0;border:1px solid #b99b6455}
+
+/* ===== PCレイアウト: 中央=卓+手札 / 右=スコア+ログ常時表示 ===== */
+#game{max-width:1440px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:18px;align-items:start}
+.gameMain{min-width:0}
+.sidePanel{position:sticky;top:12px;display:flex;flex-direction:column;gap:12px;max-height:calc(100vh - 24px)}
+.sideBox{background:#fffdf7d9;border:1px solid #b99b6480;border-radius:12px;padding:12px 14px;box-shadow:0 2px 8px #7a5a2622}
+.sideBox h3{margin:2px 0 8px;font-size:16px;color:#4a3016}
+.logBox{display:flex;flex-direction:column;min-height:0;flex:1}
+#gameLog{overflow-y:auto;min-height:180px;padding-right:4px;font-size:13.5px;line-height:1.65;color:#43301a}
+#gameLog .logLine{padding:3px 6px;border-bottom:1px dashed #b99b6455;word-break:break-word}
+#gameLog .logLine.important{background:#ffd83d55;font-weight:700;border-radius:6px}
+#gameLog .logEmpty{color:#8a7150}
+#scoreBar{font-size:14.5px;line-height:1.5}
+.scoreRow{display:flex;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:8px}
+.scoreRow.me{background:#ffd83d66;font-weight:700}
+.scoreRow.turn{outline:2px solid #e07b24}
+.scoreRow .pname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scoreRow .pscore{white-space:nowrap;color:#5d4426}
+
+#statusBar{background:#ffd83d;color:#3a2a18;border-radius:10px;padding:12px 14px;font-weight:700;margin:4px 0 10px;font-size:17px;box-shadow:0 2px 6px #7a5a2633}
+.areaTitle{font-size:16px;color:#4a3016;margin:12px 0 6px}
+
+/* ===== 卓 (場札エリア) ===== */
+#trickArea{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;min-height:196px;border-radius:14px;padding:16px;
+  background:
+    repeating-linear-gradient(91deg, rgba(90,60,25,.10) 0 2px, transparent 2px 30px),
+    linear-gradient(180deg,#caa26a,#bd9257);
+  border:2px solid #a37c46;box-shadow:inset 0 2px 12px #5d442655,0 2px 8px #7a5a2633}
+.trickCard{text-align:center;width:104px}
+.trickCard .who{margin-top:6px;font-size:13.5px;font-weight:700;color:#fff;text-shadow:0 1px 3px #0009;background:#00000040;border-radius:6px;padding:2px 4px}
+.trickCard.winner .card{box-shadow:0 0 0 4px #ffd83d,0 0 22px #ffd83dcc;transform:translateY(-6px)}
+.trickCard .winBadge{display:none;margin-top:4px;font-size:13px;font-weight:800;color:#7a5200;background:#ffd83d;border-radius:6px;padding:2px 4px}
+.trickCard.winner .winBadge{display:block}
+.lastTrickNote{color:#fff;font-weight:700;text-shadow:0 1px 3px #0009;align-self:center}
+
+/* ===== カード: 縦長トランプ風 ===== */
+#hand{display:flex;flex-wrap:wrap;gap:10px;padding:6px 2px}
+.card{
+  position:relative;width:88px;height:124px;flex:0 0 auto;border-radius:10px;background:linear-gradient(160deg,#ffffff,#f4efe2);
+  color:#222;border:2px solid #999;box-shadow:0 3px 8px #3a2a1838;user-select:none;overflow:hidden;
+  transition:transform .15s ease, box-shadow .15s ease;
+}
+.card .corner{position:absolute;display:flex;flex-direction:column;align-items:center;line-height:1.05;font-weight:800}
+.card .corner.tl{top:6px;left:7px}
+.card .corner.br{bottom:6px;right:7px;transform:rotate(180deg)}
+.card .corner .num{font-size:19px}
+.card .corner .pip{font-size:14px}
+.card .center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.card .center .big{font-size:44px;line-height:1}
+.card .center .suitName{font-size:11px;font-weight:700;opacity:.75}
+.card.S{border-color:#356ac3;color:#20509e}
+.card.H{border-color:#e05299;color:#c2337d}
+.card.C{border-color:#b98a00;color:#8f6d00}
+.card.D{border-color:#e07b24;color:#c05e10}
+.card.P{background:linear-gradient(160deg,#3c3c3c,#171717);color:#ffd83d;border-color:#000}
+.card.P .center .big{font-size:38px}
+button.card,div.card.clickable{cursor:pointer}
+.card.clickable:hover{transform:translateY(-10px);box-shadow:0 12px 18px #3a2a184d}
+.card.selected{outline:4px solid #ffd83d;transform:translateY(-10px)}
+.card.disabled{opacity:.38;cursor:default}
+.card.disabled:hover{transform:none;box-shadow:0 3px 8px #3a2a1838}
+.card.papayoo{box-shadow:0 0 0 3px #ff5252 inset,0 3px 8px #3a2a1838}
+.card.papayoo::after{content:"パパヨー";position:absolute;top:44%;left:50%;transform:translateX(-50%) rotate(-14deg);background:#ff5252;color:#fff;font-size:10.5px;font-weight:800;padding:1px 5px;border-radius:4px;white-space:nowrap}
+.trickCard .card{width:92px;height:128px;margin:0 auto;cursor:default}
+
+/* ===== アニメーション ===== */
+@keyframes cardPlayIn{0%{opacity:0;transform:translateY(34px) scale(.82) rotate(-3deg)}60%{opacity:1}100%{opacity:1;transform:translateY(0) scale(1) rotate(0)}}
+.card.play-in{animation:cardPlayIn .38s ease-out both}
+@keyframes cardEnter{0%{opacity:0;transform:translateY(22px) scale(.9)}100%{opacity:1;transform:translateY(0) scale(1)}}
+.card.card-enter{animation:cardEnter .34s ease-out both}
+@keyframes fadeSlideIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.logLine.new{animation:fadeSlideIn .25s ease-out both}
+@media (prefers-reduced-motion: reduce){.card.play-in,.card.card-enter,.logLine.new{animation:none}.card{transition:none}}
+
+/* ===== スマホ幅フォールバック (最適化の優先はPC) ===== */
+@media (max-width:900px){
+  body{padding:10px}
+  #game{grid-template-columns:1fr}
+  .sidePanel{position:static;max-height:none}
+  #gameLog{max-height:260px}
+  .card{width:64px;height:92px}
+  .card .center .big{font-size:32px}.card .corner .num{font-size:15px}
+  .trickCard{width:76px}.trickCard .card{width:68px;height:96px}
+  #trickArea{min-height:150px;padding:10px;gap:10px}
+}
+#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#b00020;color:#fff;padding:10px 16px;border-radius:10px;display:none;max-width:90%;z-index:50}

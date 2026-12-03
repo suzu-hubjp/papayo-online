@@ -28,6 +28,15 @@ function makePlayer(name, isCpu) {
     hand: [], taken: [], totalScore: 0, roundScore: 0, passIds: null, isHost: false };
 }
 
+const SUIT_LABEL = { S: '♠', H: '♥', C: '♣', D: '♦', P: 'パヨー' };
+const SUIT_NAME = { S: 'スペード', H: 'ハート', C: 'クラブ', D: 'ダイヤ', P: 'パヨー' };
+const cardLabel = c => c.suit === 'P' ? `パヨー${c.value}` : `${SUIT_LABEL[c.suit]}${c.value}`;
+function addLog(room, text) {
+  if (!room.log) room.log = [];
+  room.log.push({ seq: room.log.length + 1, text });
+  if (room.log.length > 300) room.log = room.log.slice(-300);
+}
+
 function publicState(room, viewer) {
   return {
     type: 'state', code: room.code, phase: room.phase,
@@ -37,10 +46,13 @@ function publicState(room, viewer) {
     round: room.round, totalRounds: room.totalRounds,
     papayooSuit: room.papayooSuit,
     passCount: room.passCount,
-    currentTurnId: room.phase === 'playing' && room.turnIdx != null ? room.players[room.turnIdx].id : null,
+    currentTurnId: room.phase === 'playing' && room.turnIdx != null && !room.trickResolving ? room.players[room.turnIdx].id : null,
+    trickResolving: !!room.trickResolving,
+    trickWinnerId: room.trickWinnerId || null,
     leadSuit: room.trick.length ? room.trick[0].card.suit : null,
     trick: room.trick.map(t => ({ playerId: t.playerId, card: t.card })),
     lastTrick: room.lastTrick,
+    log: room.log || [],
     playedCount: room.playedCards ? room.playedCards.length : 0,
     players: room.players.map(p => ({
       id: p.id, name: p.name, isCpu: p.isCpu, isHost: p.isHost, connected: p.connected,
@@ -69,9 +81,11 @@ function startRound(room) {
     p.taken = []; p.roundScore = 0; p.passIds = null;
   });
   room.trick = []; room.lastTrick = null; room.papayooSuit = null; room.playedCards = [];
+  room.trickResolving = false; room.trickWinnerId = null;
   room.phase = 'passing';
+  addLog(room, `―― ラウンド ${room.round}/${room.totalRounds} 開始 ―― 全員に ${deck.length / n} 枚配布`);
   // CPUは即パス選択
-  for (const p of room.players) if (p.isCpu) p.passIds = G.cpuChoosePass(p.hand, room.passCount, room.settings.cpuLevel);
+  for (const p of room.players) if (p.isCpu) { p.passIds = G.cpuChoosePass(p.hand, room.passCount, room.settings.cpuLevel); addLog(room, `${p.name} がパスを選んだ (${room.passCount}枚)`); }
   broadcast(room);
   maybeExchangePass(room);
 }
@@ -85,8 +99,10 @@ function maybeExchangePass(room) {
     const received = giving[(i - 1 + n) % n]; // 右隣から受け取る (= 左隣へ渡すの裏)
     p.hand = kept.concat(received); p.passIds = null;
   });
+  addLog(room, `全員のパスが揃ったので交換したよ (左隣へ ${room.passCount} 枚)`);
   // ダイスでパパヨー決定
   room.papayooSuit = G.SUITS[Math.floor(Math.random() * 4)];
+  addLog(room, `🎲 ダイス結果: パパヨーは ${SUIT_NAME[room.papayooSuit]} (${SUIT_LABEL[room.papayooSuit]}) の7 (40点)`);
   room.phase = 'playing';
   room.turnIdx = (room.round - 1) % room.players.length; // ラウンドごとにスタートが左へ回る
   room.leaderIdx = room.turnIdx;
@@ -97,8 +113,15 @@ function legalFor(p, room) {
   const lead = room.trick.length ? room.trick[0].card.suit : null;
   return G.legalCards(p.hand, lead);
 }
+function trickWinnerOf(room) {
+  const leadSuit = room.trick[0].card.suit;
+  let win = room.trick[0];
+  for (const t of room.trick) if (t.card.suit === leadSuit && t.card.value > win.card.value) win = t;
+  return win;
+}
 function playCard(room, player, cardId) {
   if (room.phase !== 'playing') throw new Error('今はカードを出せません');
+  if (room.trickResolving) throw new Error('トリックの結果を表示中です');
   if (room.players[room.turnIdx] !== player) throw new Error('あなたの番ではありません');
   const card = player.hand.find(c => c.id === cardId);
   if (!card) throw new Error('そのカードは手札にありません');
@@ -106,9 +129,13 @@ function playCard(room, player, cardId) {
   player.hand = player.hand.filter(c => c.id !== cardId);
   room.trick.push({ playerId: player.id, card });
   room.playedCards.push(card);
+  addLog(room, `${player.name} が ${cardLabel(card)} を出した`);
   if (room.trick.length === room.players.length) {
+    // 勝者を先に確定して表示し、場札を約1.25秒残してから回収する
+    room.trickResolving = true;
+    room.trickWinnerId = trickWinnerOf(room).playerId;
     broadcast(room);
-    setTimeout(() => resolveTrick(room), room.fast ? 10 : 900);
+    setTimeout(() => resolveTrick(room), room.fast ? 10 : 1250);
     return;
   }
   room.turnIdx = (room.turnIdx + 1) % room.players.length;
@@ -116,15 +143,16 @@ function playCard(room, player, cardId) {
   scheduleCpu(room);
 }
 function resolveTrick(room) {
-  if (room.phase !== 'playing') return;
-  const leadSuit = room.trick[0].card.suit;
-  let win = room.trick[0];
-  for (const t of room.trick) if (t.card.suit === leadSuit && t.card.value > win.card.value) win = t;
+  if (room.phase !== 'playing' || !room.trick.length) return;
+  const win = trickWinnerOf(room);
   const winner = room.players.find(p => p.id === win.playerId);
+  const trickPoints = room.trick.reduce((s, t) => s + G.cardPoints(t.card, room.papayooSuit), 0);
   winner.taken.push(...room.trick.map(t => t.card));
   winner.roundScore = winner.taken.reduce((s, c) => s + G.cardPoints(c, room.papayooSuit), 0);
+  addLog(room, `${winner.name} がトリックを取った (${trickPoints ? `失点 ${trickPoints} 点を引き取り` : '失点なし'})`);
   room.lastTrick = { winnerId: winner.id, cards: room.trick.map(t => ({ playerId: t.playerId, card: t.card })) };
   room.trick = [];
+  room.trickResolving = false; room.trickWinnerId = null;
   if (room.players.every(p => p.hand.length === 0)) return endRound(room);
   room.turnIdx = room.players.indexOf(winner); room.leaderIdx = room.turnIdx;
   broadcast(room);
@@ -133,9 +161,11 @@ function resolveTrick(room) {
 function endRound(room) {
   room.phase = room.round >= room.totalRounds ? 'gameEnd' : 'roundEnd';
   for (const p of room.players) p.totalScore += p.roundScore;
+  addLog(room, `ラウンド ${room.round} 終了: ` + room.players.map(p => `${p.name} ${p.roundScore}点 (累計 ${p.totalScore}点)`).join(' / '));
   if (room.phase === 'gameEnd') {
     const min = Math.min(...room.players.map(p => p.totalScore));
     room.winnerIds = room.players.filter(p => p.totalScore === min).map(p => p.id);
+    addLog(room, `🏆 ゲーム終了! 勝者は ${room.players.filter(p => room.winnerIds.includes(p.id)).map(p => p.name).join('・')} (失点 ${min} 点)`);
   }
   broadcast(room);
 }
@@ -163,7 +193,8 @@ wss.on('connection', (ws) => {
       switch (m.type) {
         case 'create': {
           const room = { code: newCode(), players: [], phase: 'lobby', settings: { rounds: 'players', cpuLevel: 3 },
-            round: 1, totalRounds: 1, trick: [], lastTrick: null, papayooSuit: null, passCount: 0, turnIdx: null, playedCards: [], winnerIds: null, fast: !!m.fast };
+            round: 1, totalRounds: 1, trick: [], lastTrick: null, papayooSuit: null, passCount: 0, turnIdx: null, playedCards: [], winnerIds: null, fast: !!m.fast,
+            log: [], trickResolving: false, trickWinnerId: null };
           me = makePlayer(String(m.name || 'プレイヤー').slice(0, 16), false); me.isHost = true; me.ws = ws; me.connected = true;
           room.players.push(me); rooms.set(room.code, room); myRoom = room;
           send(me, { type: 'joined', code: room.code, token: me.token, playerId: me.id });
@@ -208,6 +239,8 @@ wss.on('connection', (ws) => {
           if (myRoom.players.length < 3) throw new Error('3人以上必要です (CPUを追加してください)');
           myRoom.totalRounds = resolveTotalRounds(myRoom); myRoom.round = 1;
           myRoom.players.forEach(p => { p.totalScore = 0; });
+          myRoom.log = [];
+          addLog(myRoom, `ゲーム開始! ${myRoom.players.length}人 / ${myRoom.totalRounds}ラウンド / CPU Lv${myRoom.settings.cpuLevel}`);
           startRound(myRoom); break;
         }
         case 'pass': {
@@ -215,7 +248,8 @@ wss.on('connection', (ws) => {
           const ids = Array.isArray(m.cardIds) ? m.cardIds : [];
           if (ids.length !== myRoom.passCount) throw new Error(`${myRoom.passCount}枚選んでください`);
           if (!ids.every(id => me.hand.some(c => c.id === id))) throw new Error('手札にないカードが含まれています');
-          me.passIds = ids; broadcast(myRoom); maybeExchangePass(myRoom); break;
+          me.passIds = ids; addLog(myRoom, `${me.name} がパスを選んだ (${ids.length}枚)`);
+          broadcast(myRoom); maybeExchangePass(myRoom); break;
         }
         case 'play': {
           if (!me || !myRoom) throw new Error('部屋に入っていません');
@@ -227,7 +261,7 @@ wss.on('connection', (ws) => {
         }
         case 'backToLobby': {
           if (!me || !myRoom || !me.isHost) throw new Error('ホストだけが戻せます');
-          myRoom.phase = 'lobby'; myRoom.trick = []; myRoom.winnerIds = null;
+          myRoom.phase = 'lobby'; myRoom.trick = []; myRoom.winnerIds = null; myRoom.log = []; myRoom.trickResolving = false; myRoom.trickWinnerId = null;
           myRoom.players.forEach(p => { p.totalScore = 0; p.roundScore = 0; p.hand = []; p.taken = []; });
           broadcast(myRoom); break;
         }

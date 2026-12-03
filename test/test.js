@@ -94,6 +94,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     assert(total === 250, `累計の合計も250点 (実際: ${total})`);
     assert(!!final.winnerIds && final.winnerIds.length >= 1, '勝者が決まっている');
     console.log('scores:', final.players.map(p => `${p.name}=${p.roundScore}`).join(' '));
+    // --- ログ確認 (公開情報だけが記録される) ---
+    assert(Array.isArray(final.log) && final.log.length > 20, `対戦ログが残っている (${final.log && final.log.length}件)`);
+    assert(final.log.some(e => e.text.includes('パパヨーは')), 'ログにダイス結果 (パパヨー) がある');
+    assert(final.log.some(e => e.text.includes('トリックを取った')), 'ログにトリック勝者がある');
+    assert(final.log.some(e => e.text.includes('を出した')), 'ログにカードを出した記録がある');
+    assert(final.log.some(e => e.text.includes('ラウンド 1 終了')), 'ログにラウンド終了時の得点がある');
+    assert(final.log.every(e => !/"id":"[SHCDP]\d+"/.test(e.text)), 'ログに手札ID形式の非公開情報が混ざっていない');
     // --- CPU席テスト: 別ルームでホスト+CPU3でも回る ---
     const solo = client('ソロ'); await solo.connect();
     solo.send({ type: 'create', name: 'ソロ', fast: true }); await solo.waitFor(s => s.phase === 'lobby');
