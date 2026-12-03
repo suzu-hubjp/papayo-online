@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>パパヨー オンライン</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1>🃏 パパヨー オンライン</h1><div id="roomInfo"></div></header>
+
+<section id="home">
+  <label>あなたの名前 <input id="nameInput" maxlength="16" placeholder="例：たろう"></label>
+  <div class="box">
+    <h2>部屋を作る（ホスト）</h2>
+    <button id="createBtn" class="primary">ルームを作る</button>
+  </div>
+  <div class="box">
+    <h2>部屋に入る</h2>
+    <label>ルームコード（4文字） <input id="codeInput" maxlength="4" placeholder="例：AB3K" style="text-transform:uppercase"></label>
+    <button id="joinBtn" class="primary">この部屋に入る</button>
+  </div>
+  <p class="note">身内だけで遊ぶための非公式版です。ルームコードは遊ぶ人だけに教えてね。</p>
+</section>
+
+<section id="lobby" class="hidden">
+  <h2>ロビー — ルームコード: <span id="lobbyCode" class="code"></span></h2>
+  <ul id="playerList"></ul>
+  <div id="hostControls" class="box">
+    <button id="addCpuBtn">CPU席を追加</button>
+    <label>ラウンド数
+      <select id="roundsSel"><option value="1">1</option><option value="3">3</option><option value="5">5</option><option value="10">10</option><option value="players" selected>人数と同じ</option></select>
+    </label>
+    <label>CPUレベル
+      <select id="cpuSel"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select>
+    </label>
+    <button id="startBtn" class="primary">ゲームスタート</button>
+  </div>
+  <p class="note">3〜8人でスタートできます。人数が足りなければCPUを追加してね。</p>
+</section>
+
+<section id="game" class="hidden">
+  <div id="statusBar"></div>
+  <div id="scoreBar"></div>
+  <div id="trickArea"></div>
+  <div id="actionArea"></div>
+  <h3>あなたの手札</h3>
+  <div id="hand"></div>
+  <div id="resultArea"></div>
+</section>
+
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
